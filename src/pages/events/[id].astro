@@ -1,0 +1,1024 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { getEventById, createRegistration, updateRegistrationAmount } from '../../lib/db';
+
+const { id } = Astro.params;
+const eventId = parseInt(id || '', 10);
+
+if (isNaN(eventId)) {
+  return Astro.redirect('/');
+}
+
+const event = await getEventById(eventId);
+
+if (!event) {
+  return Astro.redirect('/');
+}
+
+const registrationOpenDate = new Date('2026-07-31T08:00:00+07:00');
+const isRegistrationOpen = new Date() >= registrationOpenDate;
+
+let errorMsg = '';
+
+if (Astro.request.method === 'POST') {
+  if (!isRegistrationOpen) {
+    errorMsg = 'Pendaftaran belum dibuka. Silakan kembali pada 31 Juli 2026 pukul 08:00 WIB.';
+  } else {
+    try {
+      const formData = await Astro.request.formData();
+      const email = formData.get('email')?.toString() || '';
+      const phone = formData.get('phone')?.toString() || '';
+
+      // Parse collective participants
+      const participants = [];
+      let i = 1;
+      while (formData.has(`name_${i}`)) {
+        participants.push({
+          name: formData.get(`name_${i}`)?.toString() || '',
+          jenisKelamin: formData.get(`jenisKelamin_${i}`)?.toString() || '',
+          jenisId: formData.get(`jenisId_${i}`)?.toString() || '',
+          nomorId: formData.get(`nomorId_${i}`)?.toString() || '',
+          ukuranJersey: formData.get(`ukuranJersey_${i}`)?.toString() || ''
+        });
+        i++;
+      }
+
+      if (participants.length === 0 || !email || !phone) {
+        errorMsg = 'Data peserta, email, dan nomor WhatsApp wajib diisi!';
+      } else if (event.registered + participants.length > 1379) {
+        errorMsg = 'Maaf, sisa kuota pendaftaran tidak mencukupi untuk jumlah peserta ini.';
+      } else {
+        // Gunakan harga asli event dari database
+        const basePrice = 81000; // event.price;
+        const totalBase = basePrice * participants.length;
+
+        // Store participants as JSON string in the name field to avoid DB schema changes
+        const nameField = JSON.stringify(participants);
+
+        // Buat pendaftaran baru dengan status PENDING
+        const regId = await createRegistration({
+          eventId: event.id,
+          name: nameField,
+          email,
+          phone,
+          status: 'PENDING',
+          amount: totalBase,
+          paymentMethod: 'QRIS',
+          checkedIn: false
+        });
+
+        if (regId) {
+          // Gunakan ID Registrasi sebagai kode unik (mulai dari 1)
+          const uniqueCode = regId;
+          const finalAmount = totalBase + uniqueCode;
+          await updateRegistrationAmount(regId, finalAmount);
+          
+          return Astro.redirect(`/checkout/${regId}`);
+        } else {
+          errorMsg = 'Gagal memproses pendaftaran. Silakan coba lagi.';
+        }
+      }
+    } catch (err) {
+      errorMsg = 'Terjadi kesalahan saat memproses pendaftaran.';
+      console.error(err);
+    }
+  }
+}
+
+// Formatting helpers
+const formatDate = (dateStr: string) => {
+  const options: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+  return new Date(dateStr).toLocaleDateString('id-ID', options);
+};
+
+const formatPrice = (price: number) => {
+  if (price === 0) return 'Gratis';
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(price);
+};
+
+const isFull = event.registered >= 1379;
+const isFinished = event.status === 'FINISHED';
+---
+
+<Layout
+  title={`${event.title} - Pendaftaran Resmi`}
+  description={`Daftar ${event.title} di Kediri Town Square pada 16 Agustus 2026. Harga tiket Rp 81.000 dengan benefit Jersey, Medali Finisher, BIB, dan Doorprize.`}
+  image="/gambar-banner.webp"
+  schemaType="Event"
+>
+  <section class="event-detail-section">
+    
+    <div class="container relative z-1">
+      <!-- <a href="/" class="back-link">&larr; Kembali ke Beranda</a> -->
+      
+      <!-- Kolom Info Atas (Full Width) -->
+      <div class="info-column" style="margin-bottom: 2rem;">
+        <div class="banner-wrapper glass">
+          <img src="/gambar-banner.webp" alt={event.title} class="detail-banner" width="1200" height="320" fetchpriority="high" />
+          <span class={`badge badge-${event.category.toLowerCase()} detail-badge`}>{event.category}</span>
+        </div>
+      </div>
+
+      <form method="POST" class="reg-form" id="reg-form">
+        <div class="detail-grid">
+          
+          <!-- Kolom Registrasi Kiri -->
+          <div class="reg-column">
+            <div class="reg-card glass">
+              
+              <div class="kuota-info">
+                <div class="kuota-label">
+                  <span>Kuota Terisi</span>
+                  <span>{event.registered} / 1500 Slot</span>
+                </div>
+                <div class="progress-bar">
+                  <div class="progress-fill" style={`width: ${Math.min((event.registered / 1500) * 100, 100)}%;`}></div>
+                </div>
+              </div>
+
+              {isFinished ? (
+                <div class="status-alert alert-danger text-center">
+                  <strong>Event Telah Selesai</strong>
+                  <p>Pendaftaran sudah ditutup untuk event ini.</p>
+                </div>
+              ) : !isRegistrationOpen ? (
+                <div class="status-alert alert-danger text-center" style="padding: 2rem;">
+                  <strong>Pendaftaran Belum Dibuka</strong>
+                  <p style="margin-top: 0.5rem; font-size: 1.1rem;">Pendaftaran akan dibuka pada tanggal 31 Juli 2026 pukul 08:00 WIB.</p>
+                </div>
+              ) : isFull ? (
+                <div class="status-alert alert-danger text-center">
+                  <strong>Kuota Penuh</strong>
+                  <p>Maaf, slot pendaftaran telah habis terjual.</p>
+                </div>
+              ) : (
+                <div class="form-wrapper">
+                  <h3>Formulir Pendaftaran</h3>
+                  {errorMsg && <div class="alert alert-danger">{errorMsg}</div>}
+                  
+                  <div class="participant-container" id="participants-container">
+                    <!-- Participant 1 -->
+                    <div class="participant-block" data-index="1">
+                      <h4 class="form-section-title">Data Peserta</h4>
+                      
+                      <div class="form-group">
+                        <label for="name_1">Nama Lengkap (Sesuai ID)</label>
+                        <input type="text" id="name_1" name="name_1" required placeholder="Isi Nama sesuai ID Card Anda" />
+                      </div>
+                      
+                      <div class="form-row mt-3">
+                        <div class="form-group half">
+                          <label for="jenisKelamin_1">Jenis Kelamin</label>
+                          <select id="jenisKelamin_1" name="jenisKelamin_1" required>
+                            <option value="Pria">Pria</option>
+                            <option value="Wanita">Wanita</option>
+                          </select>
+                        </div>
+                        <div class="form-group half">
+                          <label for="jenisId_1">Jenis ID</label>
+                          <select id="jenisId_1" name="jenisId_1" required>
+                            <option value="KTP">KTP</option>
+                            <option value="SIM">SIM</option>
+                            <option value="Paspor">Paspor</option>
+                            <option value="Kartu Pelajar">Kartu Pelajar</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-group mt-3">
+                        <label for="nomorId_1">Nomor ID</label>
+                        <input type="text" id="nomorId_1" name="nomorId_1" required placeholder="Isi dengan Nomor NIK Anda" />
+                      </div>
+
+                      
+                    </div>
+                  </div>
+
+
+                  <input type="hidden" id="jumlah_peserta" name="jumlah_peserta" value="1" />
+                  
+                  <hr style="border-color: rgba(255,255,255,0.1); margin: 2rem 0;" />
+                  
+                  <h4 class="form-section-title">Panduan Ukuran Jersey</h4>
+                  <div class="jersey-preview-card mt-3">
+                    <div class="jersey-preview-grid">
+                      <div class="jersey-preview-item">
+                        <img src="/jersey-placeholder.webp" alt="Jersey Depan" class="jersey-thumb" width="400" height="240" loading="lazy" />
+                        <span class="jersey-caption">Depan Jersey</span>
+                      </div>
+                      <div class="jersey-preview-item">
+                        <img src="/jersey-back-placeholder.webp" alt="Jersey Belakang" class="jersey-thumb" width="400" height="240" loading="lazy" />
+                        <span class="jersey-caption">Belakang Jersey</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="size-chart-compact mt-2 mb-4">
+                    <table class="compact-table">
+                      <thead>
+                        <tr><th>Size</th><th>Lebar (cm)</th><th>Panjang (cm)</th></tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>S</td><td>47</td><td>68</td></tr>
+                        <tr><td>M</td><td>50</td><td>70</td></tr>
+                        <tr><td>L</td><td>53</td><td>72</td></tr>
+                        <tr><td>XL</td><td>56</td><td>74</td></tr>
+                        <tr><td>XXL</td><td>59</td><td>76</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div id="jersey-dropdowns-container">
+                    <div class="form-group mt-3 jersey-select-block" data-index="1">
+                      <label for="ukuranJersey_1">Ukuran Jersey</label>
+                      <select id="ukuranJersey_1" name="ukuranJersey_1" required>
+                        <option value="S">S</option>
+                        <option value="M">M</option>
+                        <option value="L">L</option>
+                        <option value="XL">XL</option>
+                        <option value="XXL">XXL</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <h4 class="form-section-title mt-4">Data Kontak (Pemesan)</h4>
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="email">Email Pemesan (Wajib diisi)</label>
+                      <input type="email" id="email" name="email" required placeholder="Pastikan Email Sesuai" />
+                    </div>
+                    <div class="form-group half">
+                      <label for="phone">Nomor WhatsApp</label>
+                      <input type="tel" id="phone" name="phone" required placeholder="08..." />
+                    </div>
+                  </div>
+                  <div class="terms-group mt-4 pt-3" style="border-top: 1px dashed rgba(255,255,255,0.2);">
+                    <label class="checkbox-label">
+                      <input type="checkbox" name="terms" required />
+                      <span>Saya menyetujui <a href="/regulasi" target="_blank" class="terms-link">syarat dan ketentuan</a>.</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+          
+          <!-- Kolom Ringkasan Kanan (Sticky) -->
+          {!isFinished && !isFull && isRegistrationOpen && (
+            <div class="summary-column">
+              <div class="reg-card glass">
+                <div class="price-header" style="margin-bottom: 1.5rem; padding-bottom: 1.5rem; border-bottom: 1px dashed rgba(255,255,255,0.2);">
+                  <span class="label">Biaya Pendaftaran</span>
+                  <span class="value price-tag">{formatPrice(81000)}</span>
+                  <span style="font-size: 0.85rem; color: #64748b; margin-top: 0.25rem;">(Termasuk <strong>Wakaf Produktif</strong> sebesar Rp 30.000)</span>
+
+                </div>
+                
+                <h4 class="form-section-title">Ringkasan Pesanan</h4>
+                <div class="category-card selected mt-3">
+                  <div class="category-info">
+                    <span class="cat-name">{event.title}</span>
+                    <span class="cat-price text-accent" id="summary-price" data-price={81000}>{formatPrice(81000)}</span>
+                  </div>
+                  <div class="category-badge">
+                    <span class="badge-text">{event.category}</span>
+                  </div>
+                </div>
+                
+                <div class="summary-extra" style="display: flex; justify-content: space-between; font-size: 0.9rem; margin-top: 1rem; border-top: 1px dashed rgba(255,255,255,0.2); padding-top: 1rem;">
+                  <span class="text-secondary">Fasilitas Jersey</span>
+                  <span style="color: var(--success); font-weight: 600;">TERMASUK</span>
+                </div>
+                
+                <button type="submit" class="btn btn-accent btn-block submit-btn mt-4">Konfirmasi Pesanan</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <!-- Sticky Mobile Bottom Bar -->
+        {!isFinished && !isFull && isRegistrationOpen && (
+          <div class="mobile-sticky-submit" id="mobile-sticky-submit">
+            <div class="sticky-price-info">
+              <span class="sticky-label">Total Biaya (<span id="sticky-qty">1</span> Peserta)</span>
+              <span class="sticky-price" id="sticky-price">{formatPrice(81000)}</span>
+              <span class="sticky-note">(Termasuk <strong>Wakaf Produktif</strong> Rp 30.000)</span>
+            </div>
+            <button type="submit" class="btn btn-accent btn-sticky">Konfirmasi Pesanan</button>
+          </div>
+        )}
+      </form>
+
+      <script>
+                  document.addEventListener('DOMContentLoaded', () => {
+                    const container = document.getElementById('participants-container');
+                    const addBtn = document.getElementById('add-participant-btn');
+                    const removeBtn = document.getElementById('remove-participant-btn');
+                    const qtySpan = document.getElementById('summary-qty');
+                    const priceSpan = document.getElementById('summary-price');
+                    const qtyInput = document.getElementById('jumlah_peserta') as HTMLInputElement | null;
+                    
+                    let participantCount = 1;
+                    const basePrice = priceSpan ? parseInt(priceSpan.getAttribute('data-price') || '0', 10) : 0;
+                    
+                    function formatRupiah(angka: number) {
+                      return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka);
+                    }
+                    
+                    function updateSummary() {
+                      if (qtySpan) qtySpan.textContent = participantCount.toString();
+                      if (priceSpan) priceSpan.textContent = formatRupiah(participantCount * basePrice);
+                      if (qtyInput) qtyInput.value = participantCount.toString();
+                      
+                      const stickyQty = document.getElementById('sticky-qty');
+                      const stickyPrice = document.getElementById('sticky-price');
+                      if (stickyQty) stickyQty.textContent = participantCount.toString();
+                      if (stickyPrice) stickyPrice.textContent = formatRupiah(participantCount * basePrice);
+                      
+                      if (removeBtn) {
+                        if (participantCount > 1) {
+                          removeBtn.style.display = 'inline-block';
+                        } else {
+                          removeBtn.style.display = 'none';
+                        }
+                      }
+                    }
+                    
+                    // Sticky Mobile Bottom Bar Logic
+                    const mobileSticky = document.getElementById('mobile-sticky-submit') as HTMLElement | null;
+                    const summaryColumn = document.querySelector('.summary-column');
+                    const floatingWa = document.querySelector('.floating-wa') as HTMLElement | null;
+
+                    if (mobileSticky && summaryColumn) {
+                      const observer = new IntersectionObserver((entries) => {
+                        entries.forEach(entry => {
+                          if (entry.isIntersecting) {
+                            mobileSticky.style.opacity = '0';
+                            mobileSticky.style.pointerEvents = 'none';
+                            mobileSticky.style.transform = 'translateY(100%)';
+                            if (floatingWa && window.innerWidth <= 991) {
+                              floatingWa.style.transform = 'translateY(0)';
+                            }
+                          } else {
+                            mobileSticky.style.opacity = '1';
+                            mobileSticky.style.pointerEvents = 'auto';
+                            mobileSticky.style.transform = 'translateY(0)';
+                            if (floatingWa && window.innerWidth <= 991) {
+                              floatingWa.style.transform = 'translateY(-100px)';
+                            }
+                          }
+                        });
+                      }, {
+                        root: null,
+                        threshold: 0.1
+                      });
+                      observer.observe(summaryColumn);
+                    }
+                  });
+                </script>
+
+    </div>
+  </section>
+</Layout>
+
+<style>
+  .event-detail-section {
+    padding: 3rem 0;
+    position: relative;
+    background: #cbd5e1;
+    color: #111827;
+  }
+
+  .event-glow-1 {
+    top: 5%;
+    right: 5%;
+    width: 450px;
+    height: 450px;
+    background-color: rgba(232, 186, 70, 0.25);
+  }
+
+  .event-glow-2 {
+    bottom: 5%;
+    left: 5%;
+    width: 400px;
+    height: 400px;
+    background-color: var(--primary);
+  }
+
+  .back-link {
+    font-size: 0.95rem;
+    color: var(--primary);
+    font-weight: 600;
+    margin-bottom: 2rem;
+    display: inline-block;
+  }
+
+  .back-link:hover {
+    color: #60a5fa;
+  }
+
+  .detail-grid {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr;
+    gap: 3rem;
+    align-items: start;
+  }
+  
+  @media (max-width: 991px) {
+    .detail-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .info-column {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .banner-wrapper {
+    position: relative;
+    margin-top: 2.5rem;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #ffffff;
+    /* padding: 1rem; */
+  }
+
+  .jersey-banner-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+
+  .jersey-banner-item {
+    position: relative;
+    background: #f8fafc;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+  }
+
+  .jersey-caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.75rem 1rem;
+    background: rgba(15, 23, 42, 0.75);
+    color: #ffffff;
+    font-weight: 700;
+    text-align: center;
+    font-size: 0.9rem;
+  }
+
+  .detail-banner {
+    width: 100%;
+    height: 320px;
+    object-fit: cover;
+    display: block;
+  }
+
+  @media (max-width: 991px) {
+    .jersey-banner-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .detail-banner {
+      height: auto;
+      min-height: 260px;
+    }
+  }
+
+  .detail-badge {
+    position: absolute;
+    top: 1.5rem;
+    left: 1.5rem;
+    z-index: 2;
+    padding: 0.5rem 1rem;
+    font-size: 0.85rem;
+  }
+
+  .detail-title {
+    font-size: 2.75rem;
+    line-height: 1.2;
+    font-weight: 800;
+    color: #111827;
+  }
+
+  .meta-row {
+    display: flex;
+    gap: 2.5rem;
+    flex-wrap: wrap;
+    border-top: 1px solid rgba(148, 163, 184, 0.35);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+    padding: 1.5rem 0;
+  }
+
+  .meta-item {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .meta-icon {
+    font-size: 2rem;
+    color: var(--accent);
+  }
+
+  .meta-text {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .meta-text .label {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+
+  .meta-text .value {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .description-box {
+    border-radius: var(--radius-md);
+    padding: 2rem;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #ffffff;
+  }
+
+  .description-box h3 {
+    margin-bottom: 1rem;
+    font-size: 1.4rem;
+    color: #111827;
+  }
+
+  .description-box p {
+    color: #374151;
+    line-height: 1.7;
+  }
+
+  /* Registrasi Kanan */
+  .reg-card {
+    border-radius: var(--radius-lg);
+    padding: 2.5rem;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #ffffff;
+    color: #111827;
+  }
+
+  /* Price breakdown card styled like regulasi/panduan */
+  .price-breakdown-card {
+    background-color: #f8fafc;
+    border-radius: var(--radius-md);
+    padding: 1.5rem;
+    border-left: 6px solid #6366f1;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+    color: #333333;
+    margin-top: 1rem;
+  }
+
+  .price-breakdown-title {
+    color: #000000;
+    font-size: 1.25rem;
+    margin-bottom: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 700;
+  }
+
+  .price-breakdown-desc {
+    font-size: 0.95rem;
+    color: #374151;
+    margin-bottom: 0.5rem;
+    line-height: 1.5;
+  }
+
+  .price-breakdown-list {
+    font-size: 0.95rem;
+    color: #374151;
+    padding-left: 1.2rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .price-breakdown-note {
+    font-size: 0.85rem;
+    color: #6b7280;
+    font-style: italic;
+    margin: 0;
+    line-height: 1.4;
+    border-top: 1px dashed rgba(148,163,184,0.3);
+    padding-top: 0.6rem;
+  }
+
+  @media (min-width: 1025px) {
+    .summary-column {
+      position: sticky;
+      top: 96px;
+    }
+  }
+
+  .price-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .price-header .label {
+    font-size: 0.9rem;
+    color: #475569;
+  }
+
+  .price-tag {
+    font-size: 2.25rem;
+    font-weight: 800;
+    color: var(--accent);
+    font-family: var(--font-display);
+  }
+
+  .kuota-info {
+    margin-bottom: 2rem;
+  }
+
+  .kuota-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+  }
+
+  .progress-bar {
+    height: 8px;
+    background-color: var(--bg-tertiary);
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--primary) 0%, var(--accent) 100%);
+    border-radius: 9999px;
+  }
+
+  .form-wrapper h3 {
+    font-size: 1.25rem;
+    margin-bottom: 1.5rem;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+    padding-bottom: 0.75rem;
+    color: #111827;
+  }
+  
+  .add-participant-row {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .btn-sm {
+    padding: 0.55rem 1rem;
+    font-size: 0.9rem;
+    border-radius: 0.75rem;
+  }
+
+  .btn-outline {
+    background: #f8fafc;
+    color: #111827;
+    border-color: rgba(148, 163, 184, 0.85);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  }
+
+  .btn-outline:hover {
+    background: #e2e8f0;
+    color: #111827;
+    border-color: rgba(148, 163, 184, 1);
+  }
+
+  .btn-outline.btn-sm {
+    padding: 0.55rem 1rem;
+    border-width: 1px;
+  }
+
+  .btn-danger.btn-sm {
+    padding: 0.55rem 1rem;
+  }
+
+  .form-section-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: #111827;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  }
+
+  .size-chart-compact {
+    background: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: var(--radius-sm);
+    padding: 0.75rem;
+    color: #111827;
+  }
+
+  .compact-table {
+    width: 100%;
+    text-align: center;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    color: #111827;
+  }
+
+  .compact-table th, .compact-table td {
+    padding: 0.5rem 0.25rem;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.45);
+  }
+
+  .compact-table th {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #111827;
+  }
+</style>
+
+<style is:global>
+  .reg-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  
+  .form-section-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: #111827;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  }
+  
+  .mt-4 { margin-top: 1.5rem; }
+  .mt-3 { margin-top: 1rem; }
+  
+  .form-row {
+    display: flex;
+    gap: 1rem;
+  }
+  
+  .form-group.half {
+    flex: 1;
+  }
+
+  .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  
+  .form-group label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #475569;
+  }
+  
+  .form-group input, .form-group select {
+    padding: 0.8rem 1rem;
+    background: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: var(--radius-sm);
+    color: #111827;
+    font-size: 1rem;
+    transition: all 0.2s;
+  }
+  
+  .form-group input:focus, .form-group select:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: #ffffff;
+  }
+  
+  .form-group select option {
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+
+  .category-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1.25rem;
+    background: #f8fafc;
+    border: 2px solid rgba(232, 186, 70, 0.3);
+    border-radius: var(--radius-sm);
+    margin-bottom: 1rem;
+  }
+  
+  .category-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  
+  .cat-name { font-weight: 700; font-size: 1.1rem; }
+  .cat-type { font-size: 0.85rem; color: var(--text-secondary); }
+  .cat-price { font-weight: 800; font-size: 1.2rem; }
+  
+  .category-badge {
+    background: #e8ba46;
+    color: #111;
+    padding: 0.5rem 1rem;
+    border-radius: var(--radius-md);
+    font-weight: 800;
+  }
+
+  .jersey-preview-card {
+    background: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+  }
+  
+  .jersey-preview-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+
+  .jersey-preview-item {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: #ffffff;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+  }
+
+  .jersey-thumb {
+    width: 100%;
+    height: 240px;
+    object-fit: cover;
+    display: block;
+  }
+
+  .jersey-caption {
+    display: block;
+    text-align: center;
+    padding: 0.75rem 0.5rem;
+    background: rgba(15, 23, 42, 0.85);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+
+  @media (max-width: 991px) {
+    .jersey-preview-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .checkbox-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    cursor: pointer;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+  }
+  
+  .checkbox-label input {
+    margin-top: 0.2rem;
+    accent-color: var(--accent);
+  }
+  
+  .terms-link {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  
+  .terms-link:hover {
+    color: var(--neutral-white);
+  }
+  
+  .btn-block {
+    width: 100%;
+    padding: 1rem;
+    font-size: 1.1rem;
+  }
+
+  /* Page-specific CTA button visibility fixes for light panels */
+  .btn-outline {
+    background: #f8fafc;
+    color: #111827;
+    border-color: rgba(148, 163, 184, 0.7);
+  }
+
+  .btn-outline:hover {
+    background: #e2e8f0;
+    border-color: rgba(148, 163, 184, 1);
+    color: #111827;
+  }
+
+  .btn-danger {
+    background: #dc2626;
+    color: #fff;
+  }
+
+  .explanation-text,
+  .penjelasan-bawah {
+    color: #475569;
+  }
+
+  @media (max-width: 640px) {
+    .form-row {
+      flex-direction: column;
+    }
+  }
+
+  .status-alert {
+    padding: 1.5rem;
+    border-radius: var(--radius-md);
+    font-weight: 600;
+  }
+
+  .alert-danger {
+    background-color: rgba(239, 68, 68, 0.1);
+    color: var(--danger);
+    border: 1px solid rgba(239, 68, 68, 0.2);
+  }
+
+  .text-center {
+    text-align: center;
+  }
+
+  @media (max-width: 1024px) {
+    .detail-grid {
+      grid-template-columns: 1fr;
+      gap: 3rem;
+    }
+  }
+
+  .mobile-sticky-submit {
+    display: none;
+  }
+
+  @media (max-width: 991px) {
+    .mobile-sticky-submit {
+      display: flex;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #ffffff;
+      padding: 1rem 1.5rem;
+      box-shadow: 0 -4px 15px rgba(0, 0, 0, 0.08);
+      z-index: 100;
+      justify-content: space-between;
+      align-items: center;
+      transition: all 0.3s ease;
+      border-top: 1px solid #e2e8f0;
+    }
+    
+    .sticky-price-info {
+      display: flex;
+      flex-direction: column;
+    }
+    
+    .sticky-label {
+      font-size: 0.8rem;
+      color: #64748b;
+      font-weight: 600;
+      margin-bottom: 0.1rem;
+    }
+    
+    .sticky-price {
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: #b4860b;
+      margin: 0;
+    }
+    
+    .sticky-note {
+      font-size: 0.65rem;
+      color: #94a3b8;
+      margin-top: 0.1rem;
+    }
+    
+    .btn-sticky {
+      padding: 0.75rem 1.25rem;
+      font-size: 0.95rem;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    
+    body {
+      padding-bottom: 110px;
+    }
+  }
+</style>

@@ -1,0 +1,106 @@
+---
+import Layout from "../layouts/Layout.astro";
+import CTA from "../components/CTA.astro";
+import RuteComponent from "../components/Rute.astro";
+---
+
+<Layout
+  title="Rute Lomba"
+  description="Jelajahi rute lari Syiar QRIS Run 2026 di sekitar Kediri Town Square. Lintasan aman, nyaman, dan menyegarkan untuk seluruh runners."
+  image="/rute-placeholder.webp"
+>
+  <section class="page-hero">
+    <div class="hero-bg-overlay"></div>
+    <div class="container hero-content">
+      <h1 class="page-title">Rute Lomba</h1>
+      <p class="page-subtitle">
+        Jelajahi jalur lari yang menyegarkan di Kediri Town Square.
+        Nikmati pemandangan asri, lintasan yang aman, dan pengalaman lari yang
+        tak terlupakan di setiap kilometernya.
+      </p>
+
+      <div class="breadcrumb">
+        <a href="/" class="breadcrumb-link">Home</a>
+        <span class="breadcrumb-separator">›</span>
+        <span class="breadcrumb-current">Rute Lomba</span>
+      </div>
+    </div>
+  </section>
+
+  <RuteComponent />
+
+  <CTA />
+</Layout>
+
+<style>
+  .page-hero {
+    position: relative;
+    padding: 120px 0 60px;
+    text-align: center;
+    background-image: url("/bg_hero.webp");
+    background-size: cover;
+    background-position: center;
+    color: var(--neutral-white);
+    min-height: 250px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hero-content {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 800px;
+  }
+
+  .page-title {
+    font-size: 2.8rem;
+    font-weight: 800;
+    margin-bottom: 1.5rem;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+  }
+
+  .page-subtitle {
+    font-size: 1.15rem;
+    line-height: 1.6;
+    margin-bottom: 2.5rem;
+    opacity: 0.95;
+    font-weight: 400;
+  }
+
+  .breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .breadcrumb-link {
+    color: var(--neutral-white);
+    text-decoration: none;
+    transition: opacity 0.2s;
+  }
+
+  .breadcrumb-link:hover {
+    opacity: 0.8;
+  }
+
+  .breadcrumb-separator {
+    opacity: 0.7;
+    font-size: 1.2rem;
+    font-weight: 400;
+  }
+
+  .breadcrumb-current {
+    opacity: 0.9;
+    font-weight: 400;
+  }
+
+  .section-padding {
+    padding: 80px 0;
+  }
+</style>
